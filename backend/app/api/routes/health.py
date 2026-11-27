@@ -30,7 +30,7 @@ def readiness():
     database_ready = False
     try:
         with engine.connect() as connection:
-            database_ready = connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == "20261120_0001"
+            database_ready = connection.execute(text("SELECT version_num FROM alembic_version")).scalar() == "20261127_0001"
     except Exception:
         pass
     ready = not issues and database_ready

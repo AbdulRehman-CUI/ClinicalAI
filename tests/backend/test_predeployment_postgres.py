@@ -34,6 +34,7 @@ def postgres_database():
         pytest.skip('requires an isolated local PostgreSQL admin URL')
     url = make_url(source)
     assert url.host in {'127.0.0.1', 'localhost'}, 'Only a local test server is allowed'
+    assert not set(url.query) - {'sslmode', 'channel_binding'}, 'Alternate connection targets are forbidden'
     name = 'clinicalai_verify_' + uuid4().hex
     admin_url = url.set(drivername='postgresql', database='postgres').render_as_string(hide_password=False)
     with psycopg.connect(admin_url, autocommit=True) as connection:
@@ -75,7 +76,7 @@ def test_existing_postgres_configuration_migration(postgres_database, monkeypatc
             db.execute(text("INSERT INTO workspace_llm_configurations (workspace_id,provider,model,encrypted_api_key,session_hash,expires_at) VALUES (:owner,'openai','gpt-4.1-mini',:ciphertext,:session_hash,:expiry)"), row)
     migrate(postgres_database)
     with Session(engine) as db:
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == '20261120_0001'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar_one() == '20261127_0001'
         assert db.query(WorkspaceLLMConfiguration).count() == 4
         for row in rows:
             saved = db.get(WorkspaceLLMConfiguration, row['owner'])

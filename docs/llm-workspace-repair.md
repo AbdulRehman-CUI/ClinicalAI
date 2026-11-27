@@ -1,5 +1,14 @@
 # LLM and guest workspace repair — 20 November 2026
 
+**Current local repair proposal: see the 27 November section below.** It supersedes
+the earlier migration command, expected head, and requirement to load runtime
+secrets into Alembic. Earlier production observations are historical, not fresh
+production verification. No production operations were authorized in this local task.
+
+**Subsequent read-only inspection:** see the final section, "Direct database
+inspection — 27 November 2026". It records newly authorized metadata reads only;
+the earlier no-access statements describe the previous local-only task.
+
 ## Deployment evidence and root causes
 
 Checkout and latest Vercel production deployment both used commit `6dc21a8d70a3b205f0222aa7923966ab4429755f` when inspected. Project `clinicalai` uses the Services framework. Deployment `dpl_GRPTVTiuXbfjHSwP7S71z2N3QPjh` remained the latest production deployment. Current runtime logs confirmed `GET /api/v1/llm/providers` and `POST /api/v1/workspace` failed during import because `STORAGE_BUCKET`, `STORAGE_ACCESS_KEY_ID`, and `STORAGE_SECRET_ACCESS_KEY` were missing.
@@ -135,3 +144,749 @@ The preceding commands are an exact future deployment/recovery sequence, not act
 Reproduce the complete backend run with `python -m pytest tests/backend -o addopts='' -q` after installing requirements and setting `TEST_POSTGRES_URL` to an empty disposable database and `TEST_POSTGRES_ADMIN_URL` to a localhost-only disposable PostgreSQL server with database-creation permission. Use TLS URLs. The new tests create UUID-named databases and remove those databases afterward. Never set either variable to production. The existing lifecycle test consumes its supplied empty database; discard it after the run.
 
 Remaining external release prerequisites: obtain/confirm the existing bucket and real credentials, review bucket permissions/CORS and actual Neon configuration, authorize the backup/maintenance/migration/deployment sequence, then perform the deployed smoke checks. Real S3 permissions, live provider entitlements/generation and Vercel-hosted behavior remain unverified. No paid infrastructure, push, deployment or production migration was performed. All task-created verification containers and their disposable PostgreSQL volume were removed after testing.
+
+## Local repair proposal — 27 November 2026
+
+### Scope and local evidence
+
+The starting tracked checkout was clean. No repository AGENTS.md instructions
+were found. Read all five original revisions, ORM models, workspace creation,
+configuration/session handling, and this operations report. The original graph
+was linear, ending at `20261120_0001`; this proposal adds `20261127_0001` as the
+single new head. Readiness now expects that revision.
+
+`DIRECT_DATABASE_URL` was located in the repository-root `.env`. A value-free
+format check found a nonempty PostgreSQL URL with an explicit TLS mode and a
+direct (not `-pooler`) endpoint format, not a literal placeholder. Git confirms
+the file is ignored and untracked. The file was not edited, printed, mounted
+into Docker, or used for a connection. Syntax alone does not authenticate a
+database or establish its identity. No Vercel or production access occurred in
+this task. Production schema, missing objects, revision, and data remain unknown.
+
+### Independent migration configuration
+
+`backend/app/db/migration_config.py` loads only a database target. Alembic imports
+that module and ORM metadata, not runtime Settings, routers, providers, or the
+application. Runtime production validation in `app/core/config.py` is unchanged;
+no dummy runtime credentials were introduced. Encryption/signing/storage/provider
+secrets are unnecessary for copying ciphertext during migrations.
+
+Target selection is explicit:
+
+- CLI defaults to `DIRECT_DATABASE_URL`; `-x database=runtime` selects
+  `DATABASE_URL` instead. There is **no fallback between these keys**, nor a
+  default SQLite file for an unspecified migration target.
+- The selected process environment variable overrides the same key in the
+  repository-root `.env`. An explicitly empty variable masks the file and fails
+  rather than selecting another database. Dotenv interpolation is disabled.
+- The `.env` path is computed from the module location, so launching from
+  `backend` reads the same root file. `backend/.env` is not loaded. Relative
+  SQLite filenames resolve against the repository root, independent of cwd.
+- Programmatic `Config.attributes['database_url']` is an explicit override for
+  local startup and tests. It is subject to the same URL checks.
+- Remote PostgreSQL is rejected before connecting unless the operator explicitly
+  passes `-x allow_remote=true`; explicit TLS is then required. Neon pooler URLs
+  and alternate libpq targets via query parameters (`host`, `hostaddr`, `service`,
+  etc.) are rejected. Only sslmode, channel_binding, connect_timeout, and
+  application_name query options are supported. Non-default schemas require a
+  reviewed role/database search_path, checked separately; do not guess a schema.
+- SQLite uses explicit transactional DDL so a failure rolls back both data and
+  schema. PostgreSQL remains transactional. The preservation revision requires
+  online inspection; full-chain `upgrade --sql` is intentionally unsupported.
+
+Local example, using an explicitly supplied disposable SQLite target:
+
+```powershell
+$env:DATABASE_URL = 'sqlite:///temporary-local-migration.db'
+python -m alembic -c backend/alembic.ini -x database=runtime upgrade head
+# Equivalent from backend:
+python -m alembic -c alembic.ini -x database=runtime upgrade head
+```
+
+Do not run these with a real database substituted until separately authorized.
+`heads` and `history` inspect only the local graph and need no database connection.
+
+### Preservation strategy and revision history
+
+An additive revision alone cannot prevent the old revision from dropping a table
+on the way to the new head. Therefore this proposal makes a **deliberate, narrow
+safety amendment** to the pending execution of `20261120_0001`, retaining its ID,
+parent, and resulting live schema. This is a migration-history change requiring
+release review, not an assertion that it will rerun on already-upgraded databases.
+The exact original source from starting commit `582e7c5` is retained as a test
+fixture at `tests/fixtures/migrations/20261120_0001_original.py`.
+
+For fresh databases and databases at/before `20261112_0002`, the amended revision:
+
+1. Refuses a preexisting archive, unexpected legacy columns/primary key, or incoming
+   credential foreign keys. These require drift investigation, never stamping.
+2. Renames the original table to
+   `workspace_llm_configurations_legacy_20261120`. On PostgreSQL its table OID and
+   rows are retained; no credential table is dropped. The legacy primary key
+   remains on workspace_id, separate from the new table's generated primary-key
+   index. The expiry index is replaced with an archive-specific name, freeing the
+   original global index name for the live table.
+3. Detaches the archived workspace FK so later CASCADE cleanup cannot erase it.
+   SQLite cannot remove an FK in place: its local workflow uses Alembic batch
+   reconstruction of the renamed archive, preserving its columns, PK and rows.
+   SQLite does not preserve physical table identity; PostgreSQL does, as tested.
+4. Copies into the new multi-configuration table entirely within the transaction.
+   Old workspace IDs become configuration IDs; encrypted bytes, provider, model,
+   session hash and expiry are copied unchanged. Existing entries are active;
+   base_url is null. The new live FK retains CASCADE; the partial unique active
+   index permits one active configuration per workspace. The original inactive/
+   expired/session-restricted behavior in the service remains unchanged.
+
+For databases **already at `20261120_0001`**, never rerun, downgrade, or stamp that
+revision. The additive `20261127_0001` snapshots all current rows and fields into
+`workspace_llm_configurations_snapshot_20261127`, with an independent PK and no
+cascading FK. This snapshot also runs on fresh/pending upgrades. Existing
+multi-entry IDs, inactive selections, endpoints, expiry and session bindings are
+retained. A naming collision fails rather than overwriting an archive. The new
+revision cannot reconstruct an original table previously dropped by old code;
+that requires the external pre-migration backup, if one exists. Re-running
+`upgrade head` does not refresh or overwrite snapshots.
+
+These retained tables contain sensitive encrypted credentials. They are recovery
+artifacts, excluded from ORM metadata and normal cleanup. An operator must restrict
+runtime access and approve a retention policy; do not expose them through APIs or
+autogenerate a migration that drops them as unmanaged tables. They are **not** a
+replacement for an external verified backup, nor are they synchronized replicas.
+Check views, triggers, RLS policies, grants, and nonstandard dependencies during
+production inspection; automated tests cover the repository-defined schema only.
+
+Old backends still cannot coexist with the new schema: their workspace_id upsert
+has no unique conflict target, old reads ignore active selection, and old deletes
+remove multiple entries. Retaining the archive does not make a code-only rollback
+safe. Keep every old writer fenced during and after cutover.
+
+### Local verification
+
+Windows Python 3.11.9 and the existing requirements were available outside the
+sandbox (`pip check`: no broken requirements). Initial SQLite/provider regressions:
+**50 passed**, using `tests/backend/test_alembic_migrations.py` and
+`tests/backend/test_multi_provider.py` with production targeting masked.
+
+A disposable cached `postgres:17` container was created with localhost-only port
+publication. Windows port forwarding timed out, so PostgreSQL tests ran in the
+cached `clinicalai-vercel-check-29442ba8e529-backend` Python 3.12.16 image sharing
+only the disposable server's network namespace. A synthetic one-day certificate
+enabled PostgreSQL TLS; URLs used sslmode=require. No Neon access was involved.
+Only backend/tests/scripts/pyproject source was mounted read-only, never `.env`.
+
+The first full run had **104 passed, 1 failed**: an existing default-path test
+depended on the runner's DATABASE_URL. A file-backed runner target still failed
+its fixed-default-path assertion. The test now explicitly inspects default
+Settings with DATABASE_URL unset and dotenv disabled; its assertion is unchanged.
+Final full run: **105 passed, 0 failed, 0 skipped in 35.93 seconds** on Python
+3.12.16, with 26 existing FastAPI/Starlette/Alembic deprecation warnings. Both
+SQLite and PostgreSQL variants ran; no PostgreSQL tests were skipped. `git diff
+--check` passed. No frontend files changed. All task-created database containers
+and their disposable volumes were removed after verification.
+
+The full local command (test URLs contain no password and target only the container):
+
+```powershell
+docker run --rm --name clinicalai-repair-tests-20261127 `
+  --network container:clinicalai-repair-local-20261127 --entrypoint python --workdir /workspace `
+  --mount type=bind,source=D:/ClinicalAI/backend,target=/workspace/backend,readonly `
+  --mount type=bind,source=D:/ClinicalAI/tests,target=/workspace/tests,readonly `
+  --mount type=bind,source=D:/ClinicalAI/scripts,target=/workspace/scripts,readonly `
+  --mount type=bind,source=D:/ClinicalAI/pyproject.toml,target=/workspace/pyproject.toml,readonly `
+  --env DATABASE_URL=sqlite:////tmp/clinicalai-runtime-tests.db --env DIRECT_DATABASE_URL= `
+  --env ENVIRONMENT=development --env VERCEL=0 `
+  --env TEST_POSTGRES_ADMIN_URL=postgresql://postgres@127.0.0.1:5432/postgres?sslmode=require `
+  --env TEST_POSTGRES_URL=postgresql://postgres@127.0.0.1:5432/clinicalai_test_verified?sslmode=require `
+  clinicalai-vercel-check-29442ba8e529-backend `
+  -m pytest tests/backend -o addopts= -p no:cacheprovider -q
+```
+
+Each lifecycle run requires a new empty disposable database. New tests cover both
+SQLite and PostgreSQL: fresh and legacy upgrade, the actual historical copy/drop
+path followed by the successor, byte equality and field preservation, archive
+survival after workspace deletion, PostgreSQL original table identity, unique/FK
+constraints, an injected failure after the copy with full rollback and retry,
+secret-free CLI migration from root and backend, unsafe target rejection, and a
+single migration head. Existing PostgreSQL tests exercise synthetic decryption,
+session/expiry rejection, adding/activating/removing configurations, guest
+creation/restoration, cookies, isolation, and database readiness after migration.
+Provider calls are mocked. Production-key decryption was **not** verified.
+Frontend code was unchanged, so no frontend checks were run.
+
+### Future production inspection — not executed
+
+Requires a new authorization for production reads. Configure secure libpq service
+and password files outside the checkout; never put passwords or DSNs in commands.
+The runtime service must use the exact deployed backend connection; the direct
+service must refer to the same authenticated Neon project, branch, database, role
+semantics, and schema. Compare the privately inspected normalized hosts (pooler
+suffix only), Neon branch IDs, database names, role settings and search_path.
+Matching database names/OIDs alone does not prove matching Neon branches.
+
+```text
+psql --dbname=service=clinicalai-production-runtime --file=scripts/inspect_database.sql
+psql --dbname=service=clinicalai-production-direct --file=scripts/inspect_database.sql
+python -m alembic -c backend/alembic.ini heads
+python -m alembic -c backend/alembic.ini history --verbose
+```
+
+The SQL file runs BEGIN READ ONLY with a timeout and ROLLBACK, reporting identity,
+TLS, visible revision (or its absence), tables, columns, indexes and constraints,
+never clinical rows or credential values. Compare it with the schema generated
+locally at the reported revision. Missing objects at/below an older valid revision
+can indicate unapplied migrations; absent objects despite a claimed revision,
+extra columns/archives, multiple revision rows, or wrong search_path indicate
+drift or mistargeting. Do not infer the missing object from the generic 503.
+Inspect all schemas if the expected tables are not on the effective search_path.
+
+### Future backup, maintenance and migration — not executed
+
+Requires separate production-write authorization and successful read-only
+identity/schema checks. Retain the original encryption/signing secrets in the
+secure Vercel environment; migrations do not need them. Restore/decryption and
+deployed application tests still require an authorized runtime with those secrets.
+
+1. Prepare/test the reviewed release on an isolated restored database. Inventory
+   all deployment aliases, previews sharing production access, background jobs,
+   connections, and writer roles. Arrange a tested maintenance gate and separate
+   migration/new-runtime identities. Gate every old API URL, stop jobs, drain
+   requests, and disable the old writer identities so old URLs stay unable to
+   write after traffic reopens. A frontend page or alias switch alone is inadequate.
+   If old code and the migration operator share a role, resolve that before fencing.
+
+   Example database fence, only after verifying role names/privileges and ensuring
+   the operator/new runtime use separate identities (values are placeholders):
+
+   ```sql
+   -- In an authorized psql maintenance session, for EACH verified old writer role:
+   ALTER ROLE :"old_runtime_role" NOLOGIN;
+   SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+   WHERE usename = :'old_runtime_role' AND pid <> pg_backend_pid();
+   SELECT count(*) FROM pg_stat_activity WHERE usename = :'old_runtime_role';
+   ```
+
+   Confirm old APIs cannot write, including pooler connections. Do not revoke the
+   fence after cutover or re-enable an old automatic rollback. Login control alone
+   is insufficient if another role can SET ROLE into the writer; audit memberships.
+
+2. At quiescence, create and test an external backup. Use server-compatible client
+   tools, approved encrypted storage, and secure service references:
+
+   ```text
+   pg_dump --dbname=service=clinicalai-production-direct --format=custom --file=<secure-backup-path>
+   pg_restore --list <secure-backup-path>
+   pg_restore --dbname=service=clinicalai-restore-check --exit-on-error --single-transaction --no-owner --no-privileges <secure-backup-path>
+   psql --dbname=service=clinicalai-restore-check --file=scripts/inspect_database.sql
+   ```
+
+   The restore target must be a separately confirmed empty database. Verify counts,
+   expiry/session fields and encrypted bytes privately, then read/decrypt through
+   the matching old release with its retained key. Listing the dump is insufficient.
+   Record hashes of the backup, exact release, environment configuration, revision,
+   roles/grants and ownership. Preserve report object-store recovery separately.
+
+3. Only after restore verification, keep maintenance closed and execute once using
+   the securely loaded direct TLS target from this reviewed checkout:
+
+   ```text
+   python -m alembic -c backend/alembic.ini -x database=direct -x allow_remote=true current
+   python -m alembic -c backend/alembic.ini -x database=direct -x allow_remote=true upgrade head
+   python -m alembic -c backend/alembic.ini -x database=direct -x allow_remote=true current
+   ```
+
+   Expected after revision: `20261127_0001`. The same commands from backend use
+   `-c alembic.ini`. The opt-in flag is an execution guard, not authorization.
+   Never reset, stamp, or use create_all. On failure keep maintenance closed and
+   inspect revision/schema; transaction tests do not replace production inspection.
+
+4. Verify zero differences before reopening. For a pending legacy conversion,
+   run both directions of this comparison and count results, never print rows:
+
+   ```sql
+   WITH expected AS (
+     SELECT workspace_id AS id, workspace_id, true AS active, NULL::varchar AS base_url,
+            provider, model, encrypted_api_key, session_hash, expires_at
+     FROM workspace_llm_configurations_legacy_20261120
+   ), actual AS (
+     SELECT id, workspace_id, active, base_url, provider, model, encrypted_api_key,
+            session_hash, expires_at FROM workspace_llm_configurations
+   )
+   SELECT count(*) AS differences FROM (
+     (SELECT * FROM expected EXCEPT SELECT * FROM actual)
+     UNION ALL
+     (SELECT * FROM actual EXCEPT SELECT * FROM expected)
+   ) AS differences;
+   SELECT count(*) FROM (
+     (SELECT * FROM workspace_llm_configurations_snapshot_20261127
+      EXCEPT SELECT * FROM workspace_llm_configurations)
+     UNION ALL
+     (SELECT * FROM workspace_llm_configurations
+      EXCEPT SELECT * FROM workspace_llm_configurations_snapshot_20261127)
+   ) AS differences;
+   SELECT count(*) FROM (
+     SELECT workspace_id FROM workspace_llm_configurations
+     WHERE active GROUP BY workspace_id HAVING count(*) > 1
+   ) AS duplicate_active;
+   ```
+
+   Compare clinical table counts and expiry values against the restored backup too.
+   Ensure only authorized operators can read/write archives; review grants and
+   ownership on newly created live tables before switching the runtime role.
+
+5. Under a **separate release authorization**, deploy/promote the reviewed backend
+   with retained keys and the new runtime identity while every old writer remains
+   disabled. With public traffic gated, use an authorized smoke-test runner:
+
+   ```text
+   curl --fail-with-body https://<verified-origin>/api/v1/health
+   curl --fail-with-body https://<verified-origin>/api/v1/readiness
+   curl --fail-with-body -X POST -H "Origin: https://<verified-origin>" -H "x-clinicalai-request: 1" --cookie-jar <private-cookie-file> https://<verified-origin>/api/v1/workspace
+   curl --fail-with-body -X POST -H "Origin: https://<verified-origin>" -H "x-clinicalai-request: 1" --cookie <private-cookie-file> https://<verified-origin>/api/v1/workspace
+   curl --fail-with-body --cookie <private-cookie-file> https://<verified-origin>/api/v1/llm/config
+   curl --fail-with-body --cookie <private-cookie-file> https://<verified-origin>/api/v1/llm/configs
+   ```
+
+   Protect cookie files, do not log their contents or response Set-Cookie headers,
+   and record only statuses/validation booleans. Verify 204 create/restore, unchanged
+   workspace cookie, configuration route success, existing remembered/session
+   behavior and isolated browsers. Readiness only checks revision/configuration;
+   it does not certify all schema objects or storage access. S3 configuration may
+   independently keep overall readiness at 503. Review runtime logs and cold-start
+   behavior before reopening. No paid provider generation is part of this repair.
+
+If release verification fails, keep all writes fenced. Restore the verified backup
+to a separate database with its matching release/keys and verify it before routing
+traffic. Never roll back code alone against the multi-configuration schema. After
+traffic resumes, prefer a forward repair or reconcile intervening writes before
+restoring an earlier snapshot.
+
+Remaining access: exact deployed runtime target/Neon identity and schema, authorized
+migration role with required DDL privileges, secure backup destination and separate
+restore target, platform controls for every old writer, and a trusted runtime that
+can use the retained Vercel encryption/signing secrets for verification. None of
+these future production commands were executed by this local task.
+
+## Direct database inspection — 27 November 2026
+
+### Authorization, execution and observed identity
+
+This follow-up authorized read-only production inspection using the ignored local
+DIRECT_DATABASE_URL, not migrations, backups containing application data, releases,
+or remote configuration changes. Reviewed every statement of
+`scripts/inspect_database.sql`: catalog SELECTs and the migration-version SELECT,
+BEGIN READ ONLY, SET LOCAL statement_timeout, ROLLBACK, plus psql-only control
+directives. None changes persistent data/schema. Executed its SQL through psycopg;
+handled the conditional revision lookup in Python instead of psql meta-commands.
+
+Enabled `allow_remote=true` only in the inspection process's URL validation.
+Connection startup enforced default_transaction_read_only=on, statement_timeout=10s,
+lock_timeout=3s and idle_in_transaction_session_timeout=30s; connect_timeout was 10s.
+Each transaction explicitly used BEGIN READ ONLY, checked transaction_read_only=on,
+and ended with ROLLBACK. No application/router startup or Alembic migration ran.
+
+Observed database `neondb`, role `neondb_owner`, effective schema `public`,
+search_path `"$user", public`, PostgreSQL `18.7 (3190d2f)`. The direct endpoint
+fingerprint (SHA-256 prefix, not a hostname or connection string) is
+`8668acfd061a76d1`. The URL selected sslmode=require and the client's libpq
+ssl_in_use was true. Server pg_stat_ssl reported ssl=false/version=null; that
+server-side observation does not certify the internal network leg. The initial
+inspection stopped at that server-side TLS check; a subsequent read-only check
+confirmed active TLS on the actual client connection. No certificate hostname
+verification beyond the configured require mode is claimed.
+
+The local DATABASE_URL and DIRECT_DATABASE_URL have matching normalized endpoint
+(ignoring the pooler suffix), database name and role, and both specify TLS. This
+does **not** prove that the immutable deployed backend's concealed DATABASE_URL
+matches either value, nor independently confirm the Neon project/branch identity.
+No Vercel settings or secrets were fetched or changed in this follow-up.
+
+### Exact schema findings
+
+Catalog inspection found only the user schemas `public` and `neon_auth`.
+The connected role has USAGE and CREATE on public. There are no relations,
+columns, indexes or constraints in public. Catalog checks across all namespaces,
+independent of information_schema privilege filtering, found no matches for any
+ClinicalAI model table, alembic_version, or the known archive/intermediate names.
+
+**Observed revision: none recorded; the `alembic_version` table itself is absent.**
+This is not a verified historical revision of "base" and is not evidence that
+tables were never dropped. The current state is compatible with an uninitialized
+application schema.
+
+All eleven model tables are missing:
+
+```text
+guest_workspaces              workspace_llm_configurations
+patients                      medical_histories
+medications                   allergies
+symptoms                      medical_reports
+ai_analyses                   users
+report_storage_deletions
+```
+
+The immediate workspace blocker is missing `public.guest_workspaces` (not merely
+a column). It has none of the required id, credential_hash, created_at, expires_at,
+llm_rate_bucket or llm_rate_count columns. Fresh workspace initialization inserts
+into this table; restoration selects from it. On this database either operation
+cannot work. If the deployed backend uses this same target/schema, this explains
+the earlier logged missing-schema 503 without involving storage or provider keys.
+
+`workspace_llm_configurations` is also absent, including id, workspace_id, active,
+base_url, provider, model, encrypted_api_key, session_hash and expires_at. Therefore
+its PK on id, workspace FK, workspace/expiry indexes and unique partial
+`uq_workspace_active_llm` index do not exist. The patient and storage-deletion
+workspace ownership columns/FKs/indexes are absent with their parent tables.
+
+None of these exist anywhere in the inspected catalogs:
+
+```text
+workspace_llm_configurations_legacy_20261120
+workspace_llm_configurations_snapshot_20261127
+workspace_llm_configurations_new
+```
+
+The only nine user tables belong to neon_auth: account, invitation, jwks, member,
+organization, project_config, session, user, verification, with 20 indexes.
+These are **object counts**, not row counts. No authentication records, patient
+records, decrypted keys, credential ciphertext, or application table rows were
+retrieved. This is not an empty whole database: preserve managed authentication
+state and do not reset or recreate the database.
+
+### Classification and safety of the amendment
+
+The local graph remains a single chain:
+
+```text
+base -> 20260728_0001 -> 20260803_0001 -> 20261112_0001
+     -> 20261112_0002 -> 20261120_0001 -> 20261127_0001
+```
+
+On the inspected state, the candidate is a **full-chain installation from base**.
+It is neither a populated legacy-only upgrade nor a database needing only the
+new snapshot revision. There is no claimed Alembic revision contradicted by the
+actual schema, so inspection does not establish revision/schema drift. If prior
+ClinicalAI data is expected, absence of all objects is instead a stop condition:
+confirm the deployed Neon branch and investigate deletion/restore history before
+installing anything. Schema inspection alone cannot resolve that history.
+
+The amended 20261120_0001 is structurally applicable after preceding migrations:
+20261112_0002 would create the legacy credential table, then the amendment would
+retain that original PostgreSQL table under its archive name and construct the
+new live table. With all application writers gated, it would be empty. The
+20261127_0001 snapshot would also be empty. This preserves objects created during
+the upgrade; it recovers **no previously dropped original table or credentials**.
+No archive-name/index/constraint collisions were found in the current public
+schema. Recheck immediately before a future cutover.
+
+This is conditional structural suitability, not production approval or a verified
+production migration. Prior local PostgreSQL tests used version 17; production is
+18.7. Rehearse this exact full chain and restore on a compatible isolated target
+before production changes. Verify grants, managed neon_auth preservation and the
+exact release's behavior; retain the existing encryption/signing secrets.
+
+### Exact next repair sequence — prepared only, NOT EXECUTED
+
+1. **Resolve identity/history first.** Through authorized deployment/Neon access,
+   privately compare the deployed runtime URL, direct endpoint, Neon project and
+   branch, database, role and effective search_path. Confirm whether historical
+   ClinicalAI data should exist. If it should, investigate wrong branch or lost
+   schema and choose a separately reviewed recovery instead of installing over
+   the discrepancy. Do not infer identity solely from the common name neondb.
+
+2. **Prepare recovery and release.** Inventory all old production/preview aliases
+   and background writers. Prepare an isolated restore target compatible with
+   PostgreSQL 18 and an approved secure backup destination. Verify a reviewed
+   release containing the amendment, successor and readiness update; do not push
+   this uncommitted checkout or point a preview at production as a test. Keep the
+   real encryption/signing secrets in the trusted runtime. Establish a migration
+   identity separate from any old runtime identity if database login fencing is
+   needed; this inspected connection uses neondb_owner, so do not disable that
+   role while relying on it as the migration connection.
+
+3. **After separate write/release authorization, close maintenance and drain.**
+   Gate every old backend alias/API, stop scheduled jobs, drain requests, and
+   prove old versions cannot write during or after migration. Use the reviewed
+   writer-role fence described above when appropriate. Do not rely on a frontend
+   page, promotion, or ordinary alias switch as the fence. Keep public traffic
+   closed through backup, migration, deployment and smoke verification.
+
+4. **At the quiescent point, back up and prove restoration.** Configure secure
+   libpq services (including TLS) outside Git. With PostgreSQL 18-compatible tools:
+
+   ```text
+   psql --dbname=service=clinicalai-production-direct --file=scripts/inspect_database.sql
+   pg_dump --dbname=service=clinicalai-production-direct --format=custom --file=<secure-backup-path>
+   pg_restore --list <secure-backup-path>
+   pg_restore --dbname=service=clinicalai-restore-check --exit-on-error --single-transaction --no-owner --no-privileges <secure-backup-path>
+   psql --dbname=service=clinicalai-restore-check --file=scripts/inspect_database.sql
+   ```
+
+   Confirm the restore target is separate and empty before restore. Record backup
+   integrity hash, old release/revision, counts, schema and grants securely.
+   The dump/restore must preserve managed neon_auth state too. If managed-schema
+   permissions or restore restrictions prevent that, stop and obtain a verified
+   provider-supported backup/PITR/restore workflow; do not silently exclude it.
+   Rehearse the migration and compatible release on the isolated restored state.
+   A dump listing is not restore verification. Application data/key validation
+   requires separate authorization beyond this metadata-only inspection.
+
+5. **Reconfirm the unchanged target, then migrate once under maintenance.** Set
+   only the migration process's direct TLS target through secure environment
+   loading. Pin the inspected public schema and reviewed target revision:
+
+   ```powershell
+   # FUTURE AUTHORIZED MIGRATION PROCESS ONLY; not run during inspection.
+   $env:PGOPTIONS = '-c search_path=public -c lock_timeout=5s -c statement_timeout=120s'
+   python -m alembic -c backend/alembic.ini -x database=direct -x allow_remote=true current
+   python -m alembic -c backend/alembic.ini -x database=direct -x allow_remote=true upgrade 20261127_0001
+   python -m alembic -c backend/alembic.ini -x database=direct -x allow_remote=true current
+   psql --dbname=service=clinicalai-production-direct --file=scripts/inspect_database.sql
+   ```
+
+   Expected starting state is no version table and no public application tables;
+   any changed state requires fresh review. Expected final revision is
+   20261127_0001 with all eleven live model tables, both empty archives, and the
+   required indexes/FKs/constraints. Verify metadata and necessary aggregate
+   counts, and verify neon_auth schema/state against the restored backup. Do not
+   use create_all, stamp, manual table drops or resets. On error keep maintenance
+   closed and inspect rollback state rather than retrying blindly.
+
+6. **Release the matching code before reopening traffic.** The previously
+   deployed source expects readiness at 20261120_0001; the proposed source expects
+   20261127_0001. Deploy/promote only the reviewed matching release with retained
+   secrets and the correct runtime target while old writers remain blocked.
+   Execute the smoke commands in the earlier procedure under the gate: health,
+   readiness database=true, 204 guest creation/restoration with stable secure
+   cookie, configuration reads, session/isolation checks and post-cold-start logs.
+   Record storage readiness separately if overall readiness still reports 503;
+   schema repair does not fix unrelated missing S3 configuration. Reopen traffic
+   only after the agreed acceptance checks pass. No paid provider calls required.
+
+7. **Recovery:** if migration or release verification fails, retain the writer
+   fence. Inspect revision/schema and choose a reviewed forward fix or restore
+   the verified pre-cutover state to a separate database with matching release,
+   secrets and grants. Because the observed pre-cutover public schema cannot serve
+   workspaces, restoring it alone would restore the outage; keep maintenance up
+   until a compatible repaired release/schema passes verification. Never roll
+   back only the code against the new schema. After reopening, reconcile any new
+   writes before restoring an earlier backup.
+
+No production writes, migrations, backup extraction, deployment actions, Vercel
+changes, commits or pushes occurred. All production transactions in this inspection
+were read-only and rolled back. Only this local report was updated; the existing
+uncommitted implementation changes were preserved.
+
+## Deployment identity and PostgreSQL 18 rehearsal — 27 November 2026
+
+### Deployment/integration identity: still not fully confirmed
+
+Read-only Vercel metadata confirms the production alias resolves to
+`dpl_EKAkMeRcu5krX92KbcyFYBs8v1j5`, commit
+`582e7c596944aad2b30d231a8d08df12ac5eb730`, created 22 November 2026
+(19:32 Asia/Karachi). The project is `prj_5tTXuMBzPzlcaya4NYYrPhO9og27`,
+team `team_WtrStJVeH7mt5V5DzA27Yfhh` (ar-e7f9).
+
+The DATABASE_URL environment metadata references store
+`store_lvjRUdKxUZXAATVm` and integration installation
+`icfg_puJPGejiNR4CqyGOHTbxjkP0`. The store identifies its external Neon project
+resource as **`summer-union-67261810`**, region iad1, with auth enabled. Its project
+connection lists the ClinicalAI project and both production/preview environments.
+DATABASE_URL, DATABASE_URL_UNPOOLED, PGHOST, PGHOST_UNPOOLED and NEON_PROJECT_ID
+remain sensitive. Store secret metadata lists names and lengths, not values;
+deployment metadata exposes no resolved connection URL or branch ID.
+
+This proves the Vercel project-to-Neon-resource association, not the exact
+endpoint/branch/database used by the deployed backend. The accessible tools expose
+no authenticated Neon branch/endpoint inventory or restore history, and no
+NEON_API_KEY is available in the process or local environment file. Integration
+capabilities advertising MCP support do not themselves supply a callable Neon
+metadata session. No new integration, grant, or remote resource was created.
+
+**Compare these exact non-secret fields privately in Neon and Vercel before any
+production installation:**
+
+| Field | Expected / evidence |
+|---|---|
+| Vercel project and deployment | clinicalai / dpl_EKAkMeRcu5krX92KbcyFYBs8v1j5 |
+| Linked Neon project resource | summer-union-67261810, from Vercel store metadata |
+| Inspected direct hostname | ep-ancient-wind-bboumvn1.c-15.us-east-1.aws.neon.tech |
+| Endpoint ID | ep-ancient-wind-bboumvn1 |
+| Corresponding pooled hostname | ep-ancient-wind-bboumvn1-pooler.c-15.us-east-1.aws.neon.tech |
+| Database / port | neondb / 5432 |
+| Region | AWS us-east-1; linked store reports iad1 |
+| Effective SQL schema | public; observed search_path was `"$user", public` |
+| Branch ID/name | **Unknown**, not encoded by the endpoint hostname; obtain from Neon |
+
+In Neon project summer-union-67261810, locate compute endpoint
+ep-ancient-wind-bboumvn1 and record its exact branch ID/name, parent branch, creation
+time, database neondb and available restore/history metadata. Verify this endpoint
+actually belongs to that project; that link has not been proved by the SQL URL.
+In Vercel inspect the **deployed backend's** DATABASE_URL hostname and database
+path, not only today's project settings. The hostname must match the direct or
+corresponding pooled value above, and the database path must be neondb. Compare
+the integration's production branch mapping with Neon's endpoint-to-branch mapping.
+Do not share or screenshot the username/password or complete connection string.
+If Vercel cannot display the deployment-time identity, use an already-authorized
+runtime inspection facility that emits only these fields, or retain the blocker;
+do not deploy diagnostic code just to discover the target.
+
+### Available history and uncertainty
+
+The deployment listing returned ten deployments, all production/main, with no
+additional page. The project event listing returned 65 events spanning project
+creation on 12 November through the latest returned event on 27 November. It
+records DATABASE_URL and the other Neon variables being added on 12 November
+2026 at 11:50 Asia/Karachi. Their current created/updated timestamps match that
+addition. No database-variable edit/removal was present in the returned events;
+environment-edit events concern STORAGE_PROVIDER, DEBUG, ENVIRONMENT and
+FRONTEND_URL instead. This is absence of evidence within the available history,
+not proof that no branch restore/reassignment ever occurred at Neon.
+
+The first listed deployment predates the Neon variable addition by roughly four
+minutes. That alone does not establish a functioning alternative database. Local
+Git contains main/origin-main history, and historical database settings retain a
+SQLite development default with no hardcoded Neon endpoint. The existing
+`docs/authentication-fix.md` explicitly documents an earlier **local SQLite**
+database at revision 20260803_0001. Its records were not reopened or retrieved.
+That is evidence of previous local storage, not evidence of production data in a
+different Neon branch. No accessible metadata establishes production data loss
+or identifies an older production database. Resolve expected historical data
+with the operator and inspect Neon branch/restore history before installation.
+
+### Complete upgrade-chain review
+
+Reviewed the upgrade path, not downgrade handlers:
+
+| Revision | Effect on the inspected fresh application-schema state |
+|---|---|
+| 20260728_0001 | Creates seven public clinical tables, their indexes, PKs/FKs/checks |
+| 20260803_0001 | Creates public.users; this is distinct from neon_auth.user |
+| 20261112_0001 | Updates the public report file-type check and adds deletion tracking/unique filename index |
+| 20261112_0002 | Creates public workspace/configuration tables and ownership links |
+| 20261120_0001 (amended) | Retains the newly created legacy credential table, installs multi-configuration schema |
+| 20261127_0001 | Creates the current-state credential snapshot; empty when writers remain fenced |
+
+With search_path pinned to public, none of these upgrade functions creates,
+resets, drops or alters a schema, references neon_auth, or changes its objects.
+The PostgreSQL upgrade path does not drop credential tables. Its constraint/index
+replacements concern newly created public application tables only. Historical
+downgrade code includes table drops but is never called by this installation.
+Do not change search_path to neon_auth: migrations use unqualified application
+names and require the confirmed public scope. The archive does not reconstruct
+any previously deleted original table or historical data.
+
+### Local PostgreSQL 18 test design
+
+Added `tests/backend/test_postgres18_installation.py`. It requires PostgreSQL 18
+and the existing fixture enforces a localhost-only test URL and creates a UUID-named
+disposable database. Production .env and remote access flags are never supplied.
+
+The new test creates nine **synthetic representative** neon_auth tables with the
+same names as those observed, 20 indexes, synthetic sentinel rows, foreign keys,
+checks, unique constraints, an RLS policy, a trigger/function and a sequence.
+This is not a copy of Neon's private schema or any authentication records. A
+separate non-superuser role can create objects in public but has only USAGE on
+neon_auth, with no table SELECT or write/ownership privileges there.
+
+It executes the pinned real Alembic chain through 20261127_0001 from empty public
+schema, without create_all/stamp. It compares auth object OIDs, definitions,
+ownership, grants, row values, RLS, triggers and sequence state before and after
+the migration and application smoke checks. It verifies all eleven application
+tables against model column names/types/nullability/lengths, PKs and FKs, checks
+the active unique partial index and expiry/workspace indexes, and tests rejection
+of duplicate active configurations and orphan workspace references. Both retained
+credential tables must exist and initially be empty.
+
+In a fresh local production-mode application process using synthetic secrets,
+it checks health and readiness 200, database ready, 204 guest creation/restoration
+with unchanged secure cookie, exactly one workspace, provider metadata and LLM
+configuration reads 200. S3 values are synthetic configuration only; readiness
+does not test bucket access, and no storage/provider network calls are performed.
+
+### Actual PostgreSQL 18 results and reproducibility
+
+The standard postgres:18 image finished downloading; the fallback Alpine download
+was stopped and was not used. The tested image digest was
+`sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328`.
+The server reported **PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5)**, matching the
+production major/minor observed earlier. Python in the cached test image was
+3.12.16. The test database used synthetic TLS with sslmode=require, had no
+published host ports and used Docker `--network none`; the test runner shared
+only its network namespace. External network access was unavailable. Only source
+directories/pyproject were mounted read-only; the production .env was not mounted.
+
+- Focused pinned-installation rehearsal: **1 passed**, 1 deprecation warning,
+  6.57 seconds.
+- Full backend suite on PostgreSQL 18.7 and disposable SQLite: **106 passed,
+  0 failed, 0 skipped**, 27 FastAPI/Starlette/Alembic deprecation warnings,
+  40.26 seconds.
+- All synthetic auth data, schema/table identities, ownership/grants, constraints,
+  policies, trigger/function and sequence state were unchanged.
+- All model tables/columns/PKs/FKs and the tested unique/check constraints passed;
+  the partial active index rejected duplicates and the workspace FK rejected an
+  orphan. Both recovery tables were initially empty as expected.
+- Local application health/readiness were 200 with database ready; creation and
+  restoration were 204 with the same secure cookie and one persisted workspace;
+  both LLM configuration reads and provider metadata were 200.
+- `git diff --check` passed and local `alembic heads` returned only 20261127_0001.
+  No frontend changes or frontend tests. Test container and anonymous database
+  volume were removed after the run; downloaded image cache was retained.
+
+Local setup used the following commands (only synthetic/local targets):
+
+```powershell
+docker run --detach --name clinicalai-pg18-rehearsal-20261127 --network none `
+  --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=clinicalai_test postgres:18
+docker exec --user postgres clinicalai-pg18-rehearsal-20261127 sh -c 'openssl req -new -x509 -nodes -days 1 -subj /CN=localhost -keyout "$PGDATA/server.key" -out "$PGDATA/server.crt" >/dev/null 2>&1 && chmod 600 "$PGDATA/server.key" && printf "\nssl=on\n" >> "$PGDATA/postgresql.conf"'
+docker restart clinicalai-pg18-rehearsal-20261127
+# Wait for pg_isready to pass before testing.
+docker exec clinicalai-pg18-rehearsal-20261127 pg_isready -U postgres
+docker run --rm --name clinicalai-pg18-tests-20261127 `
+  --network container:clinicalai-pg18-rehearsal-20261127 --entrypoint python --workdir /workspace `
+  --mount type=bind,source=D:/ClinicalAI/backend,target=/workspace/backend,readonly `
+  --mount type=bind,source=D:/ClinicalAI/tests,target=/workspace/tests,readonly `
+  --mount type=bind,source=D:/ClinicalAI/scripts,target=/workspace/scripts,readonly `
+  --mount type=bind,source=D:/ClinicalAI/pyproject.toml,target=/workspace/pyproject.toml,readonly `
+  --env DATABASE_URL=sqlite:////tmp/clinicalai-runtime-tests.db --env DIRECT_DATABASE_URL= `
+  --env ENVIRONMENT=development --env VERCEL=0 `
+  --env TEST_POSTGRES_ADMIN_URL=postgresql://postgres@127.0.0.1:5432/postgres?sslmode=require `
+  --env TEST_POSTGRES_URL=postgresql://postgres@127.0.0.1:5432/clinicalai_test?sslmode=require `
+  clinicalai-vercel-check-29442ba8e529-backend `
+  -m pytest tests/backend -o addopts= -p no:cacheprovider -q
+docker rm --force --volumes clinicalai-pg18-rehearsal-20261127
+```
+
+The focused run used the identical test command with
+`tests/backend/test_postgres18_installation.py` instead of `tests/backend`.
+For repeat full-suite runs, recreate this disposable container/database; the
+existing lifecycle test requires its supplied database to be empty.
+
+### Remaining prerequisites before any production installation
+
+1. Prove deployed runtime endpoint/branch/database identity using the comparison
+   fields above. A matching project/resource name or local URL is insufficient.
+2. Resolve whether historical clinical data is expected, including any intended
+   migration from the old local SQLite database. Obtain Neon branch ancestry and
+   restore/history information; do not treat unavailable history as proof of loss
+   or absence. Do not retrieve records for this metadata-only decision.
+3. Obtain an approved secure backup destination and separate restore target;
+   successfully back up and restore the **actual** database including managed
+   neon_auth state. The synthetic preservation test is not a real backup/restore
+   verification and cannot validate Neon's proprietary managed components.
+4. Review the local historical migration amendment, successor and exact release;
+   confirm public search_path, migration DDL permissions, runtime grants and
+   access controls/retention for archives. Have a trusted runtime with the existing
+   Vercel-only encryption/signing secrets for future deployed validation. No key
+   replacements or rotations are needed.
+5. Prepare a verifiable maintenance gate for every old API alias, preview sharing
+   credentials, and background writer, with a continuing fence after release.
+   Recheck the current schema immediately before installation. Apply the pinned
+   full chain only under separate authorization, then release the matching code
+   while traffic remains gated, run deployed smoke checks, and reopen only after
+   acceptance. Resolve independent storage readiness before an overall-ready
+   claim. Keep the verified restore/forward-repair procedure ready throughout.
+
+This follow-up made only local test/report additions. Existing uncommitted changes
+were retained. No production SQL connection, migration, record retrieval, Vercel
+setting/secret change, commit, push or deployment occurred. Production is **not
+reported repaired** by these local results.

@@ -11,7 +11,7 @@ def test_alembic_upgrade_head_creates_expected_tables(tmp_path: Path) -> None:
     db_path = tmp_path / "migrations.db"
 
     result = subprocess.run(
-        [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"],
+        [sys.executable, "-m", "alembic", "-c", "alembic.ini", "-x", "database=runtime", "upgrade", "head"],
         cwd=backend_dir,
         capture_output=True,
         text=True,
@@ -54,7 +54,7 @@ def test_workspace_migration_preserves_legacy_rows_without_assigning_them(tmp_pa
 
     def upgrade(revision: str) -> None:
         result = subprocess.run(
-            [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", revision],
+            [sys.executable, "-m", "alembic", "-c", "alembic.ini", "-x", "database=runtime", "upgrade", revision],
             cwd=backend, env=env, capture_output=True, text=True,
         )
         assert result.returncode == 0, result.stdout + result.stderr

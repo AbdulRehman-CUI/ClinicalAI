@@ -244,6 +244,10 @@ def test_postgresql_migrations_workspaces_and_report_lifecycle(tmp_path, monkeyp
     from app.services import llm
 
     url = os.environ["TEST_POSTGRES_URL"]
+    from sqlalchemy.engine import make_url
+    target = make_url(url)
+    assert target.host in {"localhost", "127.0.0.1", "::1"}, "Only a disposable local test server is allowed"
+    assert not set(target.query) - {"sslmode", "channel_binding"}, "Alternate connection targets are forbidden"
     engine = create_engine(Settings(DATABASE_URL=url, _env_file=None).database_url)
     assert not inspect(engine).get_table_names(), "TEST_POSTGRES_URL must reference an empty disposable database"
 
