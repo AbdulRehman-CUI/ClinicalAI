@@ -28,6 +28,7 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db import session
 from app.db.base import Base
+from app.db.runtime_identity import log_runtime_identity_once
 from app.services.exceptions import (
     AIResponseValidationError,
     LLMRequestError,
@@ -66,6 +67,8 @@ async def lifespan(app: FastAPI):
     """Initialize the local SQLite database at startup; hosted schemas use Alembic."""
     if session.sqlite:
         initialize_local_database()
+    else:
+        log_runtime_identity_once(session.engine)
     for issue in settings.storage_issues():
         logger.warning("Storage readiness: %s", issue)
     logger.info("Starting %s", settings.project_name)

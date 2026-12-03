@@ -1,13 +1,14 @@
 # LLM and guest workspace repair — 20 November 2026
 
-**Current local repair proposal: see the 27 November section below.** It supersedes
-the earlier migration command, expected head, and requirement to load runtime
-secrets into Alembic. Earlier production observations are historical, not fresh
-production verification. No production operations were authorized in this local task.
-
-**Subsequent read-only inspection:** see the final section, "Direct database
-inspection — 27 November 2026". It records newly authorized metadata reads only;
-the earlier no-access statements describe the previous local-only task.
+**Current status: see "Runtime identity diagnostic prepared — 3 December 2026"
+at the end of this report**, together with the 1 December verified-backup entry.
+These supersede earlier deployment identity, backup blockers and release ordering.
+The reviewed migration head is `20261127_0001`.
+Earlier sections are dated historical evidence, not current
+authorization or proof of repair. Production migration, commit, push, deployment
+and Vercel settings changes remain prohibited. The authorized read-only backup
+and isolated restore completed on 1 December. The 3 December work prepares only
+a local diagnostic patch; it made no production database connection.
 
 ## Deployment evidence and root causes
 
@@ -890,3 +891,439 @@ This follow-up made only local test/report additions. Existing uncommitted chang
 were retained. No production SQL connection, migration, record retrieval, Vercel
 setting/secret change, commit, push or deployment occurred. Production is **not
 reported repaired** by these local results.
+
+## Confirmed target and verified backup — 1 December 2026
+
+### Confirmed direct target; deployed runtime identity still blocked
+
+The user confirmed these Neon details, without claiming that historical
+application data never existed:
+
+| Field | Confirmed value |
+|---|---|
+| Project display name / resource ID | clinicalai / summer-union-67261810 |
+| Branch name | main (user-confirmed; immutable branch ID remains unavailable) |
+| Endpoint ID | ep-ancient-wind-bboumvn1 |
+| Direct hostname | ep-ancient-wind-bboumvn1.c-15.us-east-1.aws.neon.tech |
+| Corresponding pooled hostname | ep-ancient-wind-bboumvn1-pooler.c-15.us-east-1.aws.neon.tech |
+| Database / schema | neondb / public |
+
+The repository-root `.env` remains Git-ignored and untracked. Its real
+DIRECT_DATABASE_URL matches the direct hostname and neondb, is not a pooler URL,
+and specifies sslmode=require. No connection string or secret was printed or
+written into a command line. Branch/project identifiers are not encoded in that
+URL; their association is user-confirmed. A TLS read-only SQL connection confirmed
+neondb/public, search_path `"$user", public`, and PostgreSQL 18.7 (3190d2f).
+Public still contains **no application tables or alembic_version**. There is no
+observed applied application revision; this is a full-chain installation, not
+just applying the final successor. All nine previously recorded neon_auth tables
+remain present. These observations say nothing about previously stored data,
+other branches, deleted objects or older backups.
+
+Fresh read-only Vercel metadata now maps clinicalai-kappa.vercel.app to
+**dpl_EDHcpVthB5Cvzy24k5DiN5XEMoaz**, URL
+clinicalai-6mjc26d12-ar-e7f9.vercel.app, production/READY, commit
+**d5c74e6a85754d9d3ee2743f33e8dbffc22f2571**. This was already deployed when this
+task began; no deployment was performed here. Local HEAD is that same commit and
+the starting working tree was clean. This commit includes the previously tested
+migration changes and readiness expectation of 20261127_0001. This supersedes
+the prior report's assumption that the current deployed source expects 20261120.
+Platform READY is build/deployment status, not database/application readiness.
+
+The integration-managed DATABASE_URL metadata still references store
+store_lvjRUdKxUZXAATVm and installation icfg_puJPGejiNR4CqyGOHTbxjkP0, with
+production and preview targets. The store's externalResourceId is
+summer-union-67261810. Thus **the project association matches**. However,
+DATABASE_URL remains sensitive and `decrypted: false`; available deployment/store
+metadata does not expose its resolved hostname, database path, search_path or
+branch mapping. **Exact deployed database identity remains unconfirmed.**
+
+The specific missing evidence is the deployed backend's connection hostname and
+database, plus the integration's production-branch mapping. Privately compare
+those against the table above: direct or corresponding pooled hostname,
+neondb, public, branch main in summer-union-67261810. Inspect the deployed
+environment, not only a current editable project setting. Obtain the immutable
+branch ID from Neon if possible. An authorized existing runtime diagnostic may
+emit only these non-secret identity fields; no diagnostic deployment was made.
+Do not replace an integration-managed URL to force a match. Vercel settings and
+existing encryption/signing secrets were left untouched.
+
+Historical data remains **unknown**, as explicitly confirmed by the user. The
+previously inspected integration/event history did not establish another
+production database. Available access still lacks Neon branch ancestry,
+restore-point/PITR history and deleted-branch history. Review that metadata with
+the operator before treating this as the intended new application installation;
+an empty current public schema neither proves previous absence nor proves loss.
+Neither this backup nor a future archive can recover data missing before capture.
+
+### Actual encrypted backup and isolated restore verification
+
+An actual full-database logical backup was captured from the confirmed direct
+endpoint on **1 December 2026 at 12:09:02 UTC / 17:09:02 Asia/Karachi**. It includes
+neon_auth; no schema/table exclusions were used. This is a consistent inspection
+snapshot, **not a final maintenance-cutover backup**: no production writer gate
+or managed-auth service change was made. Refresh and reverify at cutover.
+
+The backup preflight confirmed SELECT on all nine auth tables and BYPASSRLS on
+the backup connection role, without querying password catalogs. Production
+connections enforced TLS, default_transaction_read_only=on and an explicit
+REPEATABLE READ READ ONLY transaction. The exported snapshot was shared with
+pg_dump and the aggregate verification queries. Dump connections also enforced
+read-only transactions, statement_timeout=120s, lock_timeout=10s and a 10-second
+connection timeout. The snapshot-holder idle timeout was 600 seconds. The
+transaction was rolled back and connections closed after capture.
+
+Secure backup directory, **outside the repository**:
+
+```text
+C:\Users\J A\AppData\Local\ClinicalAI\secure-backups\20261201-inspection-120910
+```
+
+The parent directory disables inherited access and grants access only to the
+current Windows user and SYSTEM. Child file ACLs were checked. The custom-format
+dump was encrypted as it streamed from pg_dump; plaintext was not saved to disk
+or printed. The 21,850-byte dump produced `database.pgdump.aesgcm` (21,885 bytes),
+using AES-256-GCM with a random key. `recovery-key.dpapi` protects that key with
+Windows user-scoped DPAPI. Connection fields passed through a private stdin pipe,
+not command arguments, Docker configuration, files or logs.
+
+Encrypted archive SHA-256:
+`b28d2f4d09a50eea58f6390c8cd6e3c91c99895ab770c75791777cd92ddb1446`.
+
+The directory also contains manifest.json (identity, aggregate fingerprints,
+password-free role definitions/memberships and checksums), verification.json,
+toc-summary.json, relation-catalog-comparison.json and recover.py. The manifest
+and comparison files contain metadata/digests only, not record fields. Keep the
+entire directory protected; never add it to Git or attach its contents to logs.
+
+**Actual restore results:**
+
+- PostgreSQL client and isolated restore server: **18.7**, the same pinned image
+  digest used in the completed rehearsal. Both attempts restored the actual dump
+  successfully with `--exit-on-error --single-transaction`; ownership and ACLs
+  were retained, without `--no-owner` or `--no-privileges`.
+- Destination: separate Docker container, `--network none`, no published ports,
+  PostgreSQL data on a 512 MiB tmpfs. Owner/grantee role names were precreated as
+  NOLOGIN; production role passwords were neither exported nor recreated.
+- **All nine table row-count/content fingerprints match** the exported source
+  snapshot. No patient/authentication rows, decrypted keys or credential bytes
+  were displayed. AES-GCM authentication and both archive/plain-dump SHA-256
+  checks passed. Aggregate row fingerprints use ordered per-row JSON MD5 values;
+  the whole archive additionally has cryptographic SHA-256 integrity checks.
+- **All nine catalog categories match**: schemas, relations/ownership/grants/RLS,
+  columns/defaults, constraints, indexes, policies, functions, triggers and
+  extensions. The first comparison flagged relation ACL text because PostgreSQL
+  reordered two equivalent grant entries on every auth table. A second
+  catalog-only source read proved that source metadata still matched the original
+  snapshot. Comparing ACL entries without order resolved that discrepancy; no
+  missing privilege, ownership change or data discrepancy was found.
+- The first comparison failure is retained in failure.json as an audit record;
+  the final verification.json records `verified: true`, no mismatches, nine
+  tables and nine metadata categories. Both temporary restore containers and
+  their volumes were removed, and no backup-client container remains.
+
+Actual commands used (private helpers are Git-ignored, no secrets in source):
+
+```powershell
+.venv/Scripts/python.exe -m py_compile backend/data/backup-verify-20261201.py
+.venv/Scripts/python.exe backend/data/backup-verify-20261201.py
+# Dump/restore succeeded; first comparator exited 1 for ACL entry ordering.
+.venv/Scripts/python.exe backend/data/verify-existing-backup-20261201.py
+# Re-restored the SAME archive; final comparison passed, exit 0.
+$backupDir = Join-Path $env:LOCALAPPDATA 'ClinicalAI\secure-backups\20261201-inspection-120910'
+.venv/Scripts/python.exe (Join-Path $backupDir 'recover.py')
+# Standalone key recovery, AES-GCM and both checksum checks passed, exit 0.
+```
+
+**Recovery limits:** preserve this Windows profile and its DPAPI recovery material
+as well as both encrypted files. Copying these files to an unrelated account or
+machine alone is insufficient. Independently protected off-device key/archive
+escrow or a verified provider recovery path remains a prerequisite for resilience
+to loss of this workstation. The local restore verifies database objects/data,
+not Neon's hosted authentication service, external secrets, database-global
+settings, login credentials, S3 report objects or provider PITR. Password-free role
+metadata is retained for operator review; production role attributes/memberships
+must be provisioned through the approved managed recovery process. No production
+LLM decryption was tested, and no original credential table exists in this source
+snapshot. Existing Vercel keys remain necessary if historical credentials are
+later located.
+
+`recover.py` defaults to decrypt-and-check only and never connects to a remote
+database. For a future **local-only** recovery rehearsal, create an empty network-
+isolated PostgreSQL 18.7 container with the tmpfs settings above, wait for readiness,
+then pass `--restore-container <that-container-name>`. The utility checks isolation,
+requires neondb not to exist, recreates owner/grantee names as NOLOGIN, and streams
+the decrypted dump directly to pg_restore. Compare metadata/fingerprints before
+acceptance and remove that disposable container afterward. Do not use this local
+helper to reconfigure or overwrite the hosted managed authentication service.
+
+### Exact remaining installation and release sequence — NOT EXECUTED
+
+1. **Resolve identity and history first.** Obtain the deployed runtime identity
+   comparison and Neon branch/history evidence above. If another intended target
+   or historical dataset is found, stop this fresh-install plan and review a
+   separate recovery/data-migration procedure. Do not switch URLs or stamp a
+   revision to bypass uncertainty.
+2. **Pin the compatible release before any schema change.** Reconfirm the current
+   alias/deployment/commit is dpl_EDHcpVthB5Cvzy24k5DiN5XEMoaz / d5c74e6..., with
+   the tested chain and 20261127_0001 readiness code. The compatible source is
+   already deployed according to metadata; this task did not deploy it. If it
+   remains the intended release and runtime identity/configuration is confirmed,
+   a redundant deployment is unnecessary. If any code/environment correction is
+   needed, prepare and authorize that matching release **before migration**;
+   the present no-push/no-deploy restriction must first be lifted explicitly.
+   Keep existing LLM_ENCRYPTION_KEY and WORKSPACE_SIGNING_SECRET unchanged.
+3. **Authorize and establish maintenance for every writer.** Gate backend API
+   access on production, immutable deployment URLs, old aliases and previews
+   sharing credentials; stop/drain jobs and in-flight requests. A frontend page
+   alone is insufficient. Use verified platform controls and keep old releases
+   fenced after reopening. Do not disable a shared database role used by the
+   migration/managed auth/current release. No role/secret rotation is part of
+   this plan. If a lasting fence cannot be demonstrated, do not migrate.
+4. **Capture the final recoverable cutover state.** Under the authorized gate,
+   rerun read-only identity/schema/revision checks. Confirm empty public/no
+   alembic_version still holds; changed state requires fresh review. Repeat the
+   encrypted whole-database snapshot and isolated restore procedure above,
+   retaining neon_auth, ownership and grants. Use a shared exported snapshot for
+   dump/aggregate comparison if managed auth continues writing. Verify independent
+   key/archive recovery and the managed-auth provider recovery path. Record the
+   exact release, schema/grants, secure secret references, backup hashes and
+   separate report-storage recovery arrangements. Do not overwrite the inspection
+   backup or use `--clean`, schema resets, table drops or an auth-excluding dump.
+5. **Only after new migration authorization, execute the pinned chain once.**
+   Use the reviewed checkout and a trusted process with the confirmed direct TLS
+   URL securely loaded; never put it in argv/logs. The root ignored .env is loaded
+   equally from root or backend. A process DIRECT_DATABASE_URL overrides the file,
+   so verify its non-secret identity too. Alembic needs no LLM/signing/storage key.
+   Use a separately configured secure libpq service for psql inspection; its
+   target must be independently checked against the direct connection.
+
+   ```powershell
+   # FUTURE AUTHORIZED MAINTENANCE ONLY — NONE OF THESE COMMANDS RAN HERE.
+   # Start a fresh, dedicated process; keep these settings scoped to it.
+   $env:PGOPTIONS = '-c search_path=public -c lock_timeout=5s -c statement_timeout=120s'
+   psql --dbname=service=clinicalai-production-direct --file=scripts/inspect_database.sql
+   if ($LASTEXITCODE -ne 0) { throw 'Inspection failed; keep maintenance closed.' }
+   python -m alembic -c backend/alembic.ini -x database=direct -x allow_remote=true current
+   if ($LASTEXITCODE -ne 0) { throw 'Revision check failed; keep maintenance closed.' }
+   python -m alembic -c backend/alembic.ini -x database=direct -x allow_remote=true upgrade 20261127_0001
+   if ($LASTEXITCODE -ne 0) { throw 'Migration failed; inspect rollback state before any retry.' }
+   python -m alembic -c backend/alembic.ini -x database=direct -x allow_remote=true current
+   if ($LASTEXITCODE -ne 0) { throw 'Final revision check failed; keep maintenance closed.' }
+   psql --dbname=service=clinicalai-production-direct --file=scripts/inspect_database.sql
+   if ($LASTEXITCODE -ne 0) { throw 'Final schema inspection failed; keep maintenance closed.' }
+   # From backend, use -c alembic.ini instead; expected final revision 20261127_0001.
+   ```
+
+   The full chain is base -> 20260728_0001 -> 20260803_0001 -> 20261112_0001 ->
+   20261112_0002 -> 20261120_0001 (reviewed preservation amendment) ->
+   20261127_0001. It was tested on fresh public alongside separate synthetic
+   neon_auth. With public pinned, it does not reset schemas or alter managed-auth
+   objects. Expected result: eleven live model tables, alembic_version and two
+   initially empty credential archives, plus reviewed indexes/PKs/FKs/checks.
+   The amendment preserves the just-created legacy table on this fresh state;
+   no historical credentials are recovered by it. Do not execute only the final
+   revision, use create_all/stamp, or assume the revision proves schema correctness.
+6. **Verify schema and the matched release under the gate.** Compare actual model
+   columns/constraints/indexes and neon_auth metadata with the cutover baseline;
+   compare snapshot-consistent aggregate data where applicable. Restrict archive
+   access. Confirm the matching deployment is the only usable writer and retains
+   its original runtime secrets. If a new release was separately authorized,
+   promote it only while still gated; never reopen with an old incompatible
+   release or rely on a code-only rollback. Run the earlier protected-cookie smoke
+   commands: health, database readiness, 204 guest creation/restoration with a
+   stable cookie, 200 configuration reads/provider metadata, session/isolation
+   checks and cold-start logs. Record storage readiness separately. These deployed
+   write checks remain future actions, not part of this backup task.
+7. **Recover without destroying the source.** On migration/verification failure,
+   keep all writers fenced, inspect the rolled-back revision/schema and choose a
+   reviewed forward fix or restore into a separate target through the approved
+   Neon/auth-aware recovery path. Preserve the original database and both backups.
+   Validate managed auth, ownership/grants, retained keys, application and storage
+   before any later authorized routing change. Restoring today's empty public
+   state alone restores the workspace outage. After reopening, reconcile new
+   writes before any earlier-state recovery; never blindly downgrade or roll back
+   only code against the multi-configuration schema.
+
+The completed **106-test PostgreSQL 18.7/backend rehearsal was not rerun**:
+application/migration/frontend code did not change in this task. Only this tracked
+report and ignored local operational helpers were added/updated. Backup/restore,
+recovery-key and checksum verification are new operational results, not a claim
+that production endpoints work. `git diff --check` passed; the only tracked
+working-tree change is this report. No production data/schema writes or migrations,
+Vercel settings/secret changes, commits, pushes or deployments occurred.
+Production is **not claimed repaired**; runtime identity and the gated authorized
+installation/verification remain outstanding.
+
+## Runtime identity diagnostic prepared — 3 December 2026
+
+### Available evidence and the specific remaining blocker
+
+Continued from the 1 December report, preserving its uncommitted changes. Local
+HEAD remains d5c74e6a85754d9d3ee2743f33e8dbffc22f2571. No secret/environment
+download, repeated decryption request, repeated store-secret lookup or database
+connection was made. The previous project/store association remains evidence of
+the linked resource, not the actual deployed connection target.
+
+Read-only Vercel runtime-log inspection for the last-observed deployment
+dpl_EDHcpVthB5Cvzy24k5DiN5XEMoaz found no records in the available 50-minute window
+(03:56–04:46 UTC / 08:56–09:46 Asia/Karachi on 3 December). An initial seven-day
+query was rejected because this account's Hobby runtime-log retention is one
+hour; that rejection is not evidence of no historical logs. No request was sent
+to production to generate new activity. Source review confirms the existing
+startup/error logs do not emit hostname, database or effective schema identity.
+
+The available integration-configuration listing exposes installation
+icfg_puJPGejiNR4CqyGOHTbxjkP0, integration ID, capabilities/scopes and billing
+metadata, but no resource endpoint, branch mapping or database name. It supplies
+no additional proof of the runtime target. Previously concealed DATABASE_URL
+lookups were not repeated. **Deployed database identity remains unconfirmed**;
+the missing evidence is a connection-derived identity from that backend's actual
+runtime, correlated with its deployment metadata and the user-confirmed Neon
+endpoint/main branch.
+
+### Minimal diagnostic-only release diff
+
+Prepared `docs/patches/runtime-database-identity.patch`, based on the exact local
+and last-observed deployed commit d5c74e6.... The release diff contains only:
+
+- `backend/app/main.py`: one import and a two-line PostgreSQL lifespan hook.
+- `backend/app/db/runtime_identity.py`: the standalone diagnostic (76 lines).
+
+The patch excludes the operations report, tests, migration files, readiness route,
+runtime settings, database engine configuration and Vercel configuration. It
+passed `git apply --check` against a disposable copy of the pinned original
+main.py, plus `git apply --check --reverse` against the working source. Nothing
+was staged or committed. The focused tests are separately reviewable in
+`tests/backend/test_runtime_identity.py`. Do not deploy the whole working tree
+as a substitute for reviewing this precise release diff.
+
+Behavior:
+
+- After normal runtime settings validation, the PostgreSQL lifespan hook uses
+  `session.engine`, hence the actual runtime DATABASE_URL, never DIRECT_DATABASE_URL.
+  It obtains the selected hostname from psycopg connection info, not a rendered URL.
+- Starts a READ ONLY transaction, sets local statement_timeout=3s and
+  lock_timeout=1s, reads current_database(), current_schema() and search_path,
+  checks transaction_read_only, then explicitly rolls back. Current/session role
+  names are used only to suppress username-bearing output and are never logged.
+  No application/authentication tables, Alembic revision or row data are read.
+- Emits one INFO message with only hostname, database, schema, search_path and
+  a validated 40-hex VERCEL_GIT_COMMIT_SHA when available. There is no guessed
+  commit fallback, whole URL, username/password, query string or settings dump.
+  Output is JSON-escaped and character/length constrained; known credential,
+  signing/encryption and query-secret values are suppressed even if they occur
+  in returned metadata. An unsafe/unavailable field is null, never inferred.
+- Explicit hostaddr/service overrides suppress the hostname instead of falsely
+  establishing a DNS target. Ordinary psycopg DNS resolution is supported.
+- A failed connection/query/rollback emits only a fixed warning, with no exception
+  text or traceback, and startup continues. The existing engine's 10-second
+  connection timeout remains unchanged; this adds a bounded startup read, not a
+  readiness gate. A failed diagnostic cannot confirm database identity.
+- Attempts once per Python process, including repeated lifespan entries. Each
+  serverless cold start/worker may emit its own line; globally exactly once would
+  require persistent coordination, which this patch deliberately does not write.
+  SQLite initialization is untouched. No public endpoint is introduced.
+
+This diagnostic **can run against the current empty application schema**. It
+depends only on PostgreSQL connection/catalog functions and does not require any
+application migration, create_all, stamp or change to readiness. The pinned d5c74e6
+baseline already contains the previously reviewed migration/readiness changes,
+according to the last deployment metadata; this patch adds none of them and
+executes no PostgreSQL migration. If backporting to a different deployed baseline,
+review the two-file hook against that exact baseline first. Do not claim an
+untested older release was verified. Existing production validation/keys must
+still pass before the lifespan hook runs; the diagnostic does not bypass them.
+Workspace creation remains unavailable until the separate schema repair.
+
+### Focused local verification; no full rehearsal repeated
+
+Tests ran with synthetic secrets on a separate PostgreSQL 18.7 container with
+`--network none`, no published ports, RAM-backed PGDATA, synthetic TLS, and an
+empty identity_test database. The test runner shared only that network namespace;
+the real root .env was not mounted. Production URLs were not supplied. No database
+migrations ran even on this disposable database.
+
+- **16 diagnostic tests passed** (4.61 seconds in the final focused run): selected
+  connection hostname, username/password/query/key redaction, malformed metadata
+  and newline injection, missing commit/explicit hostaddr handling, once-per-process
+  behavior, SQLite skip, and sanitized nonfatal connection/query/rollback failures.
+- The real ASGI startup check passed in production mode against empty PostgreSQL:
+  one diagnostic over two lifespan entries, exact hostname/database/public/search_path
+  and synthetic commit, health/provider metadata 200, database readiness false,
+  no diagnostic endpoint, and zero tables both before and after. Recorded SQL was
+  limited to SELECT/SET/SHOW; the diagnostic transaction was read-only/rolled back.
+- **Eight existing security-validation cases passed** in the initial focused run:
+  seven insecure-production-settings cases and the sanitized missing-settings
+  startup failure. Settings/security checks were not relaxed.
+- Initial test attempts exposed disposable-container TLS setup loss after restart,
+  a test assertion incompatible with the installed FastAPI route wrapper, and
+  overly conservative suppression of psycopg's normally resolved host address.
+  Reloading TLS without discarding tmpfs, inspecting OpenAPI route paths, and
+  distinguishing explicit overrides from normal resolution resolved those issues.
+  No failed test was skipped or assertion weakened to accept an unknown hostname.
+- `git diff --check` and both release-patch applicability checks passed. No frontend
+  changes/checks or repeat of the completed 106-test migration rehearsal. Test
+  containers and the disposable database were removed afterward.
+
+Exact focused test invocation (with the described isolated TLS container already
+running; local synthetic URL only):
+
+```powershell
+docker run --rm --name clinicalai-identity-tests-20261203 `
+  --network container:clinicalai-identity-pg-20261203 --entrypoint python --workdir /workspace `
+  --mount type=bind,source=D:/ClinicalAI/backend,target=/workspace/backend,readonly `
+  --mount type=bind,source=D:/ClinicalAI/tests,target=/workspace/tests,readonly `
+  --mount type=bind,source=D:/ClinicalAI/pyproject.toml,target=/workspace/pyproject.toml,readonly `
+  --env DATABASE_URL=sqlite:////tmp/clinicalai-identity-unit.db --env DIRECT_DATABASE_URL= `
+  --env ENVIRONMENT=development --env VERCEL=0 --env PYTHONDONTWRITEBYTECODE=1 `
+  --env TEST_IDENTITY_POSTGRES_URL=postgresql+psycopg://postgres@127.0.0.1:5432/identity_test?sslmode=require `
+  clinicalai-vercel-check-29442ba8e529-backend `
+  -m pytest tests/backend/test_runtime_identity.py -o addopts= -p no:cacheprovider -q
+```
+
+The initial focused command additionally selected
+`tests/backend/test_vercel_deployment.py::test_rejects_insecure_production_settings`
+and `tests/backend/test_vercel_deployment.py::test_hosted_startup_reports_missing_settings_without_values`.
+Those eight cases passed; only the changed diagnostic tests were rerun afterward.
+
+### Smallest next action and retained backup
+
+Under the present no-deployment restriction, available evidence cannot establish
+runtime identity. The next concrete action is **separate authorization to release
+only the reviewed two-file diagnostic patch with the existing production
+environment unchanged**, then capture its first backend startup log. No new
+database, migration, key, integration URL override or public diagnostic endpoint
+is needed. This release is not authorized or performed by preparing the diff.
+
+After that authorization/release, one GET to `/api/v1/health` on the verified
+deployment is sufficient to trigger startup if needed. Retrieve the log promptly
+within the account's one-hour retention, scoped to the actual diagnostic deployment:
+
+```text
+get_runtime_logs(projectId="prj_5tTXuMBzPzlcaya4NYYrPhO9og27",
+                 teamId="team_WtrStJVeH7mt5V5DzA27Yfhh",
+                 deploymentId="<reviewed-diagnostic-deployment-id>",
+                 since="10m", query="Database runtime identity")
+```
+
+The existing log configuration must permit INFO records. Compare the actual
+hostname with ep-ancient-wind-bboumvn1.c-15.us-east-1.aws.neon.tech or its
+corresponding `-pooler` hostname, database with neondb, schema with public and
+search_path with the intended scope. Cross-check the commit against that release's
+deployment metadata. Correlate the hostname to the user's Neon project/main branch;
+the diagnostic itself does not invent a Neon immutable branch ID. A warning,
+missing line, null field, mismatched commit or different target is not confirmation.
+Remove the temporary hook/module in a later separately authorized release once
+identity has been captured; do not retain it as an ongoing configuration endpoint.
+
+The existing encrypted backup and recovery-key file are retained in the same
+secure directory recorded on 1 December. Its encrypted archive SHA-256 was checked
+and is unchanged. No backup contents were decrypted or restore suite repeated.
+Its **Windows user-profile/DPAPI dependency and unverified hosted Neon authentication
+recovery remain limitations**; this diagnostic does not address historical-data
+uncertainty or replace the future maintenance-cutover backup.
+
+All changes are local and uncommitted. No commit, push, deployment, Vercel
+configuration/secret change, production database connection/write or migration
+occurred in this task. Production is not claimed fixed.
